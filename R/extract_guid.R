@@ -11,10 +11,8 @@
 # none are present, falls back to the shared date-path parser. Pagination uses a
 # Page/page query param whose exact name is discovered by probing.
 #
-# Year inference for the GUID variant: a release is assumed not to be in the
-# future, and -- because the listing is newest-first -- a monotonic pass rolls
-# any entry that sits above its predecessor back a year. Deep multi-year history
-# can still drift; recent windows (the common case) are accurate.
+# Year inference for the GUID variant: see R/yearless.R. One listing page can only
+# order its own entries, so walk_listing() carries the last date across pages.
 
 # A GUID as it appears in the item URLs (8-4-4-4-12 hex).
 GUID_RE <- "[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
@@ -100,17 +98,9 @@ guid_id_items <- function(doc, base) {
   out <- dplyr::bind_rows(recs)
   out <- out[!duplicated(out$url), , drop = FALSE]
 
-  # Enforce newest-first ordering for the year-inferred dates: any inferred date
-  # that sits above its predecessor crossed a year boundary, so roll it back.
-  if (nrow(out) > 1) {
-    for (i in 2:nrow(out)) {
-      while (out$inferred[i] && out$date[i] > out$date[i - 1]) {
-        out$date[i] <- guid_minus_year(out$date[i])
-      }
-    }
-  }
+  inferred <- out$inferred
   out$inferred <- NULL
-  out
+  mark_inferred(out, inferred)
 }
 
 # Find a GUID release's date from the markup around its title link. Prefers a
@@ -144,18 +134,8 @@ guid_infer_yearless <- function(text, today = guid_today()) {
   m <- regmatches(text, regexpr(pat, text, perl = TRUE, ignore.case = TRUE))
   if (length(m) == 0 || !nzchar(m)) return(as.Date(NA))
 
-  yr <- as.integer(format(today, "%Y"))
-  d <- parse_dates(paste(m, yr))
-  if (is.na(d)) return(as.Date(NA))
-  if (d > today) d <- parse_dates(paste(m, yr - 1L))
-  d
-}
-
-# Subtract one calendar year from a Date (keeps month/day).
-guid_minus_year <- function(d) {
-  lt <- as.POSIXlt(d)
-  lt$year <- lt$year - 1L
-  as.Date(lt)
+  # Anchor in a leap year so "February 29" parses, then find its latest year.
+  latest_year_on_or_before(parse_dates(paste(m, 2000)), today)
 }
 
 # Indirection over Sys.Date() so tests can pin "today" for year inference.

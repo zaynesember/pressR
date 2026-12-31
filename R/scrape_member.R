@@ -111,9 +111,14 @@ scrape_member_core <- function(home, from, to, cms, page_limit, fetch_bodies, qu
     body <- items$body
     tags <- if ("tags" %in% names(items)) items$tags else rep(NA_character_, nrow(items))
   } else if (fetch_bodies) {
-    bodies <- purrr::map(items$url, function(u) {
-      doc <- get_html(u)
-      if (is.null(doc)) list(body = NA_character_, tags = NA_character_) else ex$item_body(doc, u)
+    inferred <- attr(items, "date_inferred") %||% rep(FALSE, nrow(items))
+    bodies <- purrr::map(seq_len(nrow(items)), function(i) {
+      doc <- get_html(items$url[i])
+      if (is.null(doc)) return(list(body = NA_character_, tags = NA_character_))
+      # Read the date first: item_body() strips parts of the parsed page.
+      full <- if (inferred[i]) year_from_item_page(doc, items$date[i]) else as.Date(NA)
+      if (!is.na(full)) items$date[i] <<- full
+      ex$item_body(doc, items$url[i])
     })
     body <- purrr::map_chr(bodies, "body")
     tags <- purrr::map_chr(bodies, "tags")
@@ -130,6 +135,8 @@ scrape_member_core <- function(home, from, to, cms, page_limit, fetch_bodies, qu
     url = items$url,
     cms = cms
   )
+  # A release page can move an inferred date out of the window.
+  out <- out[out$date >= from & out$date <= to, , drop = FALSE]
   with_status(out, found_home = TRUE, found_listing = TRUE,
               saw_items = TRUE, cms_detected = cms)
 }
@@ -164,6 +171,7 @@ strip_status <- function(df) {
 walk_listing <- function(ex, list_url, from, to, page_limit, home, quiet) {
   collected <- list()
   prev_urls <- character(0)
+  prev_date <- as.Date(NA)
   saw_items <- FALSE
   page <- 0L
   repeat {
@@ -184,6 +192,12 @@ walk_listing <- function(ex, list_url, from, to, page_limit, home, quiet) {
     if (identical(items$url, prev_urls)) break
     prev_urls <- items$url
 
+    # Year-less dates: continue from where the previous page left off.
+    inferred <- attr(items, "date_inferred") %||% rep(FALSE, nrow(items))
+    items$date <- roll_yearless(items$date, inferred, prev_date)
+    prev_date <- items$date[nrow(items)]
+    items$.inferred <- inferred
+
     newest <- max(items$date, na.rm = TRUE)
     oldest <- min(items$date, na.rm = TRUE)
 
@@ -201,7 +215,11 @@ walk_listing <- function(ex, list_url, from, to, page_limit, home, quiet) {
     empty_items()
   } else {
     full <- dplyr::bind_rows(collected)
-    full[!duplicated(full$url), , drop = FALSE]
+    full <- full[!duplicated(full$url), , drop = FALSE]
+    inferred <- full$.inferred
+    full$.inferred <- NULL
+    attr(full, "date_inferred") <- inferred
+    full
   }
   # Report whether the listing produced any releases at all, so scrape_member()
   # can tell "nothing in range" (releases seen) from "nothing parseable"

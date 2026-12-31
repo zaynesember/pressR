@@ -73,14 +73,14 @@ aspx_list_items <- function(doc, page_url) {
   dates <- dates[!is.na(dates)]
 
   # Fallback 1: year-less "Month DD" labels in <span class="date"> (e.g. houlahan).
-  inferred <- FALSE
+  inferred <- logical(0)
   if (length(dates) == 0) {
     sd <- trimws(rvest::html_text(rvest::html_elements(doc, "span.date, .date")))
     sd <- sd[nzchar(sd)]
     if (length(sd) > 0) {
       dates <- aspx_parse_dates_vec(sd)
+      inferred <- is.na(do.call(c, lapply(sd, first_date_in_text)))[!is.na(dates)]
       dates <- dates[!is.na(dates)]
-      inferred <- TRUE
     }
   }
 
@@ -99,13 +99,7 @@ aspx_list_items <- function(doc, page_url) {
     title = titles[seq_len(n)],
     url = urls[seq_len(n)]
   )
-  # Year-inferred dates are newest-first; roll any entry that sits above its
-  # predecessor back a year (year-boundary guard, as in the guid extractor).
-  if (inferred && nrow(out) > 1) {
-    for (i in 2:nrow(out)) {
-      while (out$date[i] > out$date[i - 1]) out$date[i] <- guid_minus_year(out$date[i])
-    }
-  }
+  if (length(inferred) > 0) out <- mark_inferred(out, inferred[seq_len(n)])
   out
 }
 
