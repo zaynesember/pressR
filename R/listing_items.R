@@ -20,11 +20,14 @@ DATE_LABEL_EXTRA <- 30L
 
 # Publish dates for the entries behind `links` (a nodeset) pointing at `urls`.
 # NA where an entry shows no date of its own. `free_text = FALSE` accepts only
-# date labels, not dates mentioned in running text.
-listing_item_dates <- function(links, urls, free_text = TRUE) {
+# date labels, not dates mentioned in running text. `yearless = TRUE` also accepts
+# date elements reading "June 9", with the year inferred; the result then carries
+# an "inferred" attribute saying which dates those are.
+listing_item_dates <- function(links, urls, free_text = TRUE, yearless = FALSE) {
   n <- length(links)
   out <- as.Date(rep(NA, n))
-  if (n == 0) return(out)
+  inferred <- logical(n)
+  if (n == 0) return(if (yearless) structure(out, inferred = inferred) else out)
 
   key <- item_url_key(urls)
   link_path <- xml2::xml_path(links)
@@ -35,7 +38,12 @@ listing_item_dates <- function(links, urls, free_text = TRUE) {
                       function(k) if (length(unique(k)) == 1) k[1] else NA_character_)
 
   txt <- page_text_nodes(links)
-  labels <- page_date_labels(links, txt)
+  labels <- page_date_labels(links, txt, yearless)
+  # The entry whose block holds each label; NA for a label outside every block.
+  owner <- vapply(labels$path, function(p) {
+    k <- block_key[path_ancestors(p)]
+    unname(k[!is.na(k)][1])
+  }, character(1))
 
   blocks <- lapply(seq_len(n), function(i) {
     a <- ancestors[[i]]
@@ -49,6 +57,7 @@ listing_item_dates <- function(links, urls, free_text = TRUE) {
       hit <- which(usable & path_inside(labels$path, b))
       if (length(hit) > 0) {
         out[i] <- labels$date[hit[1]]
+        inferred[i] <- labels$inferred[hit[1]]
         break
       }
     }
@@ -56,8 +65,10 @@ listing_item_dates <- function(links, urls, free_text = TRUE) {
 
   # 2. Flat markup: a label between this title and the next, or the previous.
   if (anyNA(out)) {
-    flat <- flat_item_dates(link_path, key, txt, labels)
-    out[is.na(out)] <- flat[is.na(out)]
+    flat <- flat_item_dates(link_path, key, txt, labels, owner)
+    miss <- is.na(out) & !is.na(flat)
+    out[miss] <- labels$date[flat[miss]]
+    inferred[miss] <- labels$inferred[flat[miss]]
   }
 
   # 3. A title that opens with its date; then a date in the block's other text.
@@ -76,16 +87,18 @@ listing_item_dates <- function(links, urls, free_text = TRUE) {
   # 4. A dated permalink (/2026/09/11/slug).
   miss <- is.na(out)
   out[miss] <- permalink_date(urls[miss])
-  out
+  if (yearless) structure(out, inferred = inferred) else out
 }
 
-# Dates for entries whose title and date are siblings. Looks at the label after
-# each title (up to the next entry) and the one before it (back to the previous
-# entry), and uses whichever side sits closer to the titles across the page. With
+# Index into `labels` for entries whose title and date are siblings. Looks at the
+# label after each title (up to the next entry) and the one before it (back to the
+# previous entry), and uses whichever side sits closer to the titles across the page. With
 # no excerpts the two are equally close, so the side that dates more entries wins.
-flat_item_dates <- function(link_path, key, txt, labels) {
+# A label in another entry's block (`owner`) is never used: an undated entry would
+# otherwise take its neighbour's date.
+flat_item_dates <- function(link_path, key, txt, labels, owner) {
   n <- length(link_path)
-  none <- as.Date(rep(NA, n))
+  none <- rep(NA_integer_, n)
   if (length(labels$path) == 0) return(none)
   pos <- vapply(link_path, function(p) {
     hit <- which(path_inside(txt$path, p))
@@ -101,16 +114,17 @@ flat_item_dates <- function(link_path, key, txt, labels) {
     other <- which(key != key[i] & !is.na(first))
     nxt <- min(c(first[other][first[other] > last[i]], Inf))
     prv <- max(c(last[other][last[other] < first[i]], -Inf))
-    a <- which(labels$pos > last[i] & labels$pos < nxt)
-    b <- which(labels$pos < first[i] & labels$pos > prv)
+    mine <- is.na(owner) | owner == key[i]
+    a <- which(mine & labels$pos > last[i] & labels$pos < nxt)
+    b <- which(mine & labels$pos < first[i] & labels$pos > prv)
     if (length(a) > 0) {
       a <- a[which.min(labels$pos[a])]
-      after[i] <- labels$date[a]
+      after[i] <- a
       gap_after[i] <- size[labels$pos[a]] - nchar(txt$text[labels$pos[a]]) - size[last[i]]
     }
     if (length(b) > 0) {
       b <- b[which.max(labels$pos[b])]
-      before[i] <- labels$date[b]
+      before[i] <- b
       gap_before[i] <- size[first[i]] - nchar(txt$text[first[i]]) - size[labels$pos[b]]
     }
   }
@@ -132,28 +146,42 @@ page_text_nodes <- function(links) {
 # Short texts that are essentially a date: date elements (which may split the
 # date over child nodes, "<span>Dec</span> <span>18</span>") and plain text
 # nodes. `bare` marks those with nothing but the date in them.
-page_date_labels <- function(links, txt) {
+# With `yearless`, `time` and `.date` elements may omit the year (`inferred`).
+page_date_labels <- function(links, txt, yearless = FALSE) {
   el <- xml2::xml_find_all(
     xml2::xml_root(links[[1]]),
     "//time | //*[contains(@class, 'date') or contains(@class, 'published')]"
   )
   path <- c(xml2::xml_path(el), txt$path)
   text <- c(squish(rvest::html_text2(el)), txt$text)
+  may_infer <- yearless & path %in% xml2::xml_path(
+    rvest::html_elements(xml2::xml_root(links[[1]]), "time, .date")
+  )
   keep <- nchar(text) <= DATE_LABEL_EXTRA + 30L & grepl("[0-9]", text)
   path <- path[keep]
   text <- text[keep]
+  may_infer <- may_infer[keep]
 
   date <- as.Date(vapply(text, function(t) as.numeric(plausible_date(t)), numeric(1)),
                   origin = "1970-01-01")
-  rest <- gsub("[^[:alnum:]]", "",
-               gsub(paste(.date_regexes, collapse = "|"), "", text, perl = TRUE, ignore.case = TRUE))
+  inferred <- logical(length(text))
+  for (i in which(may_infer & is.na(date))) {
+    if (length(find_dates_in_text(text[i])) > 0) next
+    date[i] <- guid_infer_yearless(text[i])
+    inferred[i] <- !is.na(date[i])
+  }
+  pat <- paste(.date_regexes, collapse = "|")
+  text <- gsub(pat, "", text, perl = TRUE, ignore.case = TRUE)
+  text[inferred] <- sub(.yearless_regex, "", text[inferred], perl = TRUE, ignore.case = TRUE)
+  rest <- gsub("[^[:alnum:]]", "", text)
   keep <- !is.na(date) & nchar(rest) <= DATE_LABEL_EXTRA
   path <- path[keep]
   pos <- vapply(path, function(p) {
     hit <- which(txt$path == p | path_inside(txt$path, p))
     if (length(hit) == 0) NA_integer_ else hit[1]
   }, integer(1))
-  list(path = path, date = unname(date[keep]), bare = !nzchar(rest[keep]), pos = unname(pos))
+  list(path = path, date = unname(date[keep]), bare = !nzchar(rest[keep]),
+       pos = unname(pos), inferred = inferred[keep])
 }
 
 # TRUE for texts holding a date and nothing else.
