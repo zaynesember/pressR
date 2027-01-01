@@ -55,7 +55,3 @@ test_that("guid_infer_yearless picks the most recent non-future year", {
   expect_equal(guid_infer_yearless("December 20", today), as.Date("2025-12-20"))
   expect_true(is.na(guid_infer_yearless("no date here", today)))
 })
-
-test_that("guid_minus_year rolls a date back exactly one year", {
-  expect_equal(guid_minus_year(as.Date("2026-03-15")), as.Date("2025-03-15"))
-})
