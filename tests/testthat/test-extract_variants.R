@@ -154,3 +154,44 @@ test_that("generic_try_listing returns NULL when a probed path has no items", {
   )
   expect_null(generic_try_listing("https://x.senate.gov/news"))
 })
+
+# --- generic sibling press section (kaine / morrison) ------------------------
+# Listing at /news, items at /press-releases/<slug>: the in-listing path filter
+# rejects every item, so a last-resort tier accepts press-release permalinks.
+sibling_listing_html <- function(n) {
+  items <- vapply(seq_len(n), function(i) sprintf(
+    '<div class="item"><span>October %d, 2026</span><h2><a href="/press-releases/release-number-%d">Senator Announces Release Number %d</a></h2></div>',
+    i, i, i
+  ), character(1))
+  paste0("<html><body><nav><a href='/news'>Press Releases</a></nav>",
+         paste(items, collapse = ""), "</body></html>")
+}
+
+test_that("generic parses a /news listing whose items live at /press-releases/<slug>", {
+  items <- generic_list_items(rvest::read_html(sibling_listing_html(5)), "https://x.senate.gov/news")
+  expect_equal(nrow(items), 5)
+  expect_true(all(grepl("^https://x.senate.gov/press-releases/release-number-", items$url)))
+  expect_equal(items$date[1], as.Date("2026-10-01"))
+})
+
+test_that("generic sibling press tier ignores a release page's related-links sidebar", {
+  doc <- rvest::read_html(sibling_listing_html(5))
+  expect_equal(nrow(generic_list_items(doc, "https://x.senate.gov/press-releases/some-release")), 0)
+  # Too few links to be a listing.
+  expect_equal(nrow(generic_list_items(rvest::read_html(sibling_listing_html(2)), "https://x.senate.gov/news")), 0)
+})
+
+test_that("generic_list_url tries section links before release permalinks", {
+  home <- rvest::read_html(paste0(
+    "<html><body><a href='/press-releases/a-single-release'>Latest release</a>",
+    "<a href='/news'>Press Releases</a></body></html>"
+  ))
+  probed <- character(0)
+  testthat::local_mocked_bindings(get_html = function(url, timeout = 30) {
+    probed <<- c(probed, url)
+    rvest::read_html(sibling_listing_html(5))
+  })
+  h <- generic_list_url("https://x.senate.gov", home)
+  expect_equal(probed[1], "https://x.senate.gov/news")
+  expect_true(startsWith(h, "https://x.senate.gov/news"))
+})
