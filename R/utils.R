@@ -40,8 +40,13 @@ url_origin <- function(url) {
   if (length(m) == 0) url else m
 }
 
-# Append (or replace) a query parameter on a URL.
+# Drop a URL's fragment ("/news/press-releases#aria-skip-nav").
+strip_fragment <- function(url) sub("#.*$", "", url)
+
+# Append a query parameter to a URL. The fragment goes: anything after "#" is
+# never sent, so a parameter appended there would return page 1 for ever.
 add_query <- function(url, key, value) {
+  url <- strip_fragment(url)
   sep <- if (grepl("\\?", url)) "&" else "?"
   paste0(url, sep, key, "=", value)
 }

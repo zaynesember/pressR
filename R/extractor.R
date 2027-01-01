@@ -45,20 +45,71 @@ abs_urls <- function(href, base) {
   rvest::url_absolute(trimws(href), base)
 }
 
+# Elements that hold a release's text and nothing else, across the vendor
+# templates met so far. Tried before broad containers such as "article"/"main".
+ARTICLE_BODY_SELECTORS <- c(
+  ".evo-press-release__body",              # Drupal House template
+  ".field--name-body",
+  ".js-press-release",                     # Senate vendor (cruz, heinrich)
+  ".press-release__body",                  # king
+  ".ArticleBody",                          # capito, cramer, murphy
+  ".bodycopy",                             # ASP.NET template (hamadeh)
+  ".et_pb_post_content",                   # WordPress Divi (budd, loudermilk)
+  ".elementor-widget-theme-post-content",  # WordPress Elementor (hoeven)
+  ".element-content",                      # blackburn, tillis
+  ".RawHTML",
+  ".entry-content",
+  ".post-content"
+)
+
 # Shared helper: extract readable body text from the first selector that
-# yields content, used by several extractors. Navigation chrome (breadcrumbs,
-# menus, headers/footers, scripts) inside the chosen node is removed first so a
-# broad fallback selector like "main"/"#content" doesn't pollute the body.
-body_from_selectors <- function(doc, selectors) {
+# yields content, used by several extractors. Where a selector matches several
+# nodes the longest text wins. Cards for other releases ("related posts") are
+# never the body: they are skipped as matches and removed from inside broad
+# ones. Navigation chrome (breadcrumbs, menus, headers/footers, scripts) inside
+# the chosen node is removed too, so a fallback selector like "main"/"#content"
+# doesn't pollute the body.
+body_from_selectors <- function(doc, selectors, url = NA_character_) {
+  drop_teasers(doc, url)
   for (sel in selectors) {
-    node <- rvest::html_element(doc, sel)
-    if (!is.na(node)) {
-      strip_chrome(node)
-      txt <- trimws(rvest::html_text2(node))
-      if (nzchar(txt)) return(txt)
-    }
+    nodes <- rvest::html_elements(doc, sel)
+    # Some templates put the release type in the <body> class.
+    nodes <- nodes[!xml2::xml_name(nodes) %in% c("html", "body")]
+    if (length(nodes) == 0) next
+    txt <- vapply(nodes, function(node) trimws(rvest::html_text2(strip_chrome(node))), character(1))
+    # A lone section label ("Press Releases") is a category link, not a body.
+    txt <- txt[!tolower(txt) %in% c("", .tag_type_labels)]
+    if (length(txt) > 0) return(txt[which.max(nchar(txt))])
   }
   NA_character_
+}
+
+# Longest text a "related post" card runs to; anything longer is an article.
+TEASER_MAX_CHARS <- 1000L
+
+# Remove cards that tease another release: a short post block whose first heading
+# links to a different page of the same site. Mutates `doc`, like strip_chrome().
+drop_teasers <- function(doc, url = NA_character_) {
+  cards <- rvest::html_elements(doc, "article, .et_pb_post, .elementor-post, .e-loop-item")
+  if (length(cards) == 0) return(invisible(doc))
+  if (is.na(url) || !grepl("^https?://", url)) {
+    url <- rvest::html_attr(rvest::html_element(doc, "link[rel='canonical']"), "href")
+  }
+  is_teaser <- vapply(cards, function(card) {
+    heading <- rvest::html_element(card, "h1, h2, h3, h4, h5, h6")
+    if (is.na(heading)) return(FALSE)
+    link <- xml2::xml_find_first(heading, ".//a[@href] | ancestor::a[@href]")
+    if (is.na(link)) return(FALSE)
+    href <- rvest::html_attr(link, "href")
+    if (!is.na(url)) {
+      href <- abs_urls(href, url)
+      same_site <- identical(item_url_key(url_origin(href)), item_url_key(url_origin(url)))
+      if (!same_site || identical(item_url_key(href), item_url_key(url))) return(FALSE)
+    }
+    nchar(rvest::html_text2(card)) <= TEASER_MAX_CHARS
+  }, logical(1))
+  if (any(is_teaser)) xml2::xml_remove(cards[is_teaser])
+  invisible(doc)
 }
 
 # Remove navigation/chrome descendants from a node in place (mutates the parsed

@@ -68,9 +68,15 @@ aspx_list_items <- function(doc, page_url) {
   urls <- abs_urls(href[keep], page_url)
   if (length(titles) == 0) return(empty_items())
 
-  # Primary: <time> elements, paired positionally with the item links.
-  dates <- parse_dates(trimws(rvest::html_text(rvest::html_elements(doc, "time"))))
-  dates <- dates[!is.na(dates)]
+  # Primary: the date printed in each entry's own block. Pairing the page's <time>
+  # elements with its links by position would shift every entry below a pinned
+  # item that prints no date (beyer); such an item is dropped instead.
+  own <- listing_item_dates(a, urls, free_text = FALSE)
+  if (mean(!is.na(own)) >= 0.5) {
+    out <- tibble::tibble(date = own, title = titles, url = urls)
+    return(out[!is.na(out$date), , drop = FALSE])
+  }
+  dates <- as.Date(character(0))
 
   # Fallback 1: year-less "Month DD" labels in <span class="date"> (e.g. houlahan).
   inferred <- FALSE
@@ -87,7 +93,7 @@ aspx_list_items <- function(doc, page_url) {
   # Fallback 2: per-item date from the markup around each title link (e.g.
   # chrissmith, where the date is free text like "... on June 17, 2026").
   if (length(dates) == 0) {
-    per <- do.call(c, lapply(a, aspx_item_date))
+    per <- listing_item_dates(a, urls)
     out <- tibble::tibble(date = per, title = titles, url = urls)
     return(out[!is.na(out$date), , drop = FALSE])
   }
@@ -115,17 +121,6 @@ aspx_parse_dates_vec <- function(x) {
     d <- first_date_in_text(s)
     if (is.na(d)) guid_infer_yearless(s) else d
   }))
-}
-
-# Date from the markup around a single item link (free-text dateline fallback).
-aspx_item_date <- function(link) {
-  for (lvl in 1:5) {
-    anc <- rvest::html_element(link, xpath = sprintf("./ancestor::*[%d]", lvl))
-    if (is.na(anc)) break
-    d <- first_date_in_text(rvest::html_text2(anc))
-    if (!is.na(d)) return(d)
-  }
-  as.Date(NA)
 }
 
 aspx_item_body <- function(doc, url) {

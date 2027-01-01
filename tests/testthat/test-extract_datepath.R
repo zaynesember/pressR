@@ -27,12 +27,11 @@ test_that("the generic extractor falls back to date-path items", {
   expect_true(all(grepl("/[0-9]{4}/[0-9]{1,2}/", items$url)))
 })
 
-test_that("datepath_item_date falls back to the URL's year/month", {
+test_that("datepath items fall back to the URL's year/month", {
   # an item link with no date in surrounding text -> URL year/month, day 1
-  frag <- rvest::read_html('<div><a href="/2026/3/some-release-title">x</a></div>')
-  link <- rvest::html_element(frag, "a")
-  d <- datepath_item_date(link, "https://x.house.gov/2026/3/some-release-title")
-  expect_equal(d, as.Date("2026-03-01"))
+  frag <- rvest::read_html('<div><a href="/2026/3/some-release-title">Some release title</a></div>')
+  items <- datepath_list_items(frag, "https://x.house.gov/press-releases")
+  expect_equal(items$date, as.Date("2026-03-01"))
 })
 
 test_that("guid item_body extracts the release text on a date-path site", {

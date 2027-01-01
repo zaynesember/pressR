@@ -20,7 +20,8 @@ generic_extractor <- function() {
 generic_list_url <- function(home, home_doc) {
   href <- home_doc |> rvest::html_elements("a[href]") |> rvest::html_attr("href")
   txt <- home_doc |> rvest::html_elements("a[href]") |> rvest::html_text() |> trimws()
-  href <- abs_urls(href, home)
+  # A skip link ("/news/press-releases#aria-skip-nav") is the listing itself.
+  href <- strip_fragment(abs_urls(href, home))
 
   # Rank candidates: explicit press-releases paths first, then press/news/media.
   score <- rep(0L, length(href))
@@ -109,7 +110,7 @@ generic_list_items <- function(doc, list_url) {
   base <- strsplit(list_url, GENERIC_SEP, fixed = TRUE)[[1]][1]
   # Strip query and any trailing slash: a listing href like ".../press-releases/"
   # must still match item links ".../press-releases/<slug>" in the filter below.
-  listing_path <- sub("/+$", "", sub("\\?.*$", "", sub("^https?://[^/]+", "", base)))
+  listing_path <- sub("/+$", "", sub("\\?.*$", "", sub("^https?://[^/]+", "", strip_fragment(base))))
 
   # Primary: heading-link titles (clean, low false-positive).
   heading_links <- generic_heading_links(doc)
@@ -170,10 +171,10 @@ generic_list_items <- function(doc, list_url) {
 GENERIC_SECTION_RE <- "^(press-?releases?|news-?releases?|releases|press|statements|news)$"
 
 # Title anchors inside a heading (<h2><a>) or wrapping one (<a><h2>), in
-# document order.
+# document order. murphy.senate.gov titles every entry with an <h1>.
 generic_heading_links <- function(doc) {
   rvest::html_elements(
-    doc, xpath = "//h2//a[@href] | //h3//a[@href] | //a[@href][.//h2 or .//h3]"
+    doc, xpath = "//h1//a[@href] | //h2//a[@href] | //h3//a[@href] | //a[@href][.//h1 or .//h2 or .//h3]"
   )
 }
 
@@ -189,58 +190,34 @@ generic_items_from_links <- function(links, base, listing_path = NULL, min_title
   if (length(links) == 0) return(empty_items())
   in_listing <- pattern %||% paste0(listing_path, "(/[^/]|\\?)")
 
-  recs <- purrr::map(links, function(link) {
-    href <- rvest::html_attr(link, "href")
-    if (is.na(href)) return(NULL)
-    url <- abs_urls(href, base)
-    if (!grepl(in_listing, url) || grepl("/table/?$", url)) return(NULL)
+  url <- strip_fragment(abs_urls(rvest::html_attr(links, "href"), base))
+  keep <- !is.na(url) & grepl(in_listing, url) & !grepl("/table/?$", url)
+  links <- links[keep]
+  url <- url[keep]
+  title <- vapply(links, listing_link_title, character(1))
+  # A bare section label is navigation, not a release (blackburn's menu links
+  # "News" at /news/<GUID>).
+  keep <- nchar(title) >= min_title & !tolower(title) %in% .tag_type_labels
+  if (!any(keep)) return(empty_items())
+  links <- links[keep]
 
-    # Normalise whitespace and drop a leading date prefix some sites bake into
-    # the title anchor (e.g. "06.18.2026  Senators Collins, Bennet ...").
-    title <- strip_leading_date(trimws(gsub("\\s+", " ", rvest::html_text(link))))
-    if (nchar(title) < min_title) return(NULL)
-
-    date <- generic_item_date(link)
-    if (is.na(date)) return(NULL)
-
-    tibble::tibble(date = date, title = title, url = url)
-  })
-  recs <- purrr::compact(recs)
-  if (length(recs) == 0) return(empty_items())
-  out <- dplyr::bind_rows(recs)
+  out <- tibble::tibble(
+    date = listing_item_dates(links, url[keep]),
+    title = title[keep],
+    url = url[keep]
+  )
+  out <- out[!is.na(out$date), , drop = FALSE]
   out[!duplicated(out$url), , drop = FALSE]
-}
-
-# Find a title link's publish date. Prefer the nearest date appearing *before*
-# the title in document order (robust to flat markup where the date is a sibling
-# rather than an ancestor); fall back to climbing ancestor blocks.
-generic_item_date <- function(link) {
-  preceding <- rvest::html_elements(link, xpath = "./preceding::text()")
-  if (length(preceding) > 0) {
-    txts <- rvest::html_text(preceding)
-    for (t in rev(txts)) {
-      d <- first_date_in_text(t)
-      if (!is.na(d)) return(d)
-    }
-  }
-  for (lvl in 1:6) {
-    anc <- rvest::html_element(link, xpath = sprintf("./ancestor::*[%d]", lvl))
-    if (is.na(anc)) break
-    d <- first_date_in_text(rvest::html_text2(anc))
-    if (!is.na(d)) return(d)
-  }
-  as.Date(NA)
 }
 
 generic_item_body <- function(doc, url) {
   body <- body_from_selectors(doc, c(
-    ".evo-press-release__body",
-    ".field--name-body",
+    ARTICLE_BODY_SELECTORS,
     "[class*='press-release']",
     "article",
     "main",
     "#content",
     ".content"
-  ))
+  ), url)
   list(body = body, tags = NA_character_)
 }
