@@ -148,29 +148,22 @@ wp_elementor_items <- function(doc, base) {
   arts <- rvest::html_elements(doc, "article.elementor-post")
   if (length(arts) == 0) return(empty_items())
 
-  recs <- purrr::map(arts, function(a) {
-    link <- rvest::html_element(a, ".elementor-post__title a, h2 a, h3 a")
-    href <- rvest::html_attr(link, "href")
-    title <- trimws(rvest::html_text(link))
-    if (is.na(href) || !nzchar(title)) return(NULL)
-    date <- first_date_in_text(rvest::html_text2(a))
-    if (is.na(date)) return(NULL)
-    tibble::tibble(date = date, title = title, url = abs_urls(href, base))
-  })
-  recs <- purrr::compact(recs)
-  if (length(recs) == 0) return(empty_items())
-  out <- dplyr::bind_rows(recs)
+  links <- rvest::html_element(arts, ".elementor-post__title a, h2 a, h3 a")
+  links <- links[!is.na(rvest::html_attr(links, "href"))]
+  if (length(links) == 0) return(empty_items())
+  url <- abs_urls(rvest::html_attr(links, "href"), base)
+  out <- tibble::tibble(
+    date = listing_item_dates(links, url),
+    title = vapply(links, listing_link_title, character(1)),
+    url = url
+  )
+  out <- out[!is.na(out$date) & nzchar(out$title), , drop = FALSE]
   out[!duplicated(out$url), , drop = FALSE]
 }
 
 # Body for the HTML fallback (REST items carry their body inline, so this is
-# only reached for Elementor item pages).
+# only reached for Elementor and Divi item pages).
 wp_item_body <- function(doc, url) {
-  body <- body_from_selectors(doc, c(
-    ".elementor-widget-theme-post-content",
-    ".entry-content",
-    "article",
-    "main"
-  ))
+  body <- body_from_selectors(doc, c(ARTICLE_BODY_SELECTORS, "article", "main"), url)
   list(body = body, tags = NA_character_)
 }

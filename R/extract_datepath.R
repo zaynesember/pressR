@@ -19,38 +19,27 @@ datepath_list_items <- function(doc, base) {
   href <- href[keep]
   if (length(a) == 0) return(empty_items())
 
-  recs <- purrr::map(seq_along(a), function(i) {
-    title <- trimws(rvest::html_text(a[[i]]))
-    if (nchar(title) < 10) return(NULL)  # skip nav/category stubs
-    url <- abs_urls(href[i], base)
-    date <- datepath_item_date(a[[i]], url)
-    if (is.na(date)) return(NULL)
-    tibble::tibble(date = date, title = title, url = url)
-  })
-  recs <- purrr::compact(recs)
-  if (length(recs) == 0) return(empty_items())
+  title <- vapply(a, listing_link_title, character(1))
+  keep <- nchar(title) >= 10  # skip nav/category stubs
+  if (!any(keep)) return(empty_items())
+  a <- a[keep]
+  url <- abs_urls(href[keep], base)
 
-  out <- dplyr::bind_rows(recs)
+  # Prefer the full date the vendor prints beside the title; otherwise fall back
+  # to the URL's year/month with day = 1.
+  date <- listing_item_dates(a, url)
+  miss <- is.na(date)
+  date[miss] <- datepath_url_month(url[miss])
+
+  out <- tibble::tibble(date = date, title = title[keep], url = url)
+  out <- out[!is.na(out$date), , drop = FALSE]
   out[!duplicated(out$url), , drop = FALSE]
 }
 
-# Date for a date-path item: prefer a full date in the surrounding text (the
-# vendor prints "M/D/YY" beside the title); otherwise fall back to the URL's
-# year/month with day = 1.
-datepath_item_date <- function(link, url) {
-  for (lvl in 1:4) {
-    anc <- rvest::html_element(link, xpath = sprintf("./ancestor::*[%d]", lvl))
-    if (is.na(anc)) break
-    d <- first_date_in_text(rvest::html_text2(anc))
-    if (!is.na(d)) return(d)
-  }
-  m <- regmatches(url, regexec(DATEPATH_RE, url, ignore.case = TRUE))[[1]]
-  if (length(m) == 3) {
-    yr <- suppressWarnings(as.integer(m[2]))
-    mo <- suppressWarnings(as.integer(m[3]))
-    if (!is.na(yr) && !is.na(mo) && mo >= 1 && mo <= 12) {
-      return(as.Date(sprintf("%04d-%02d-01", yr, mo)))
-    }
-  }
-  as.Date(NA)
+# First of the month named in a date-path URL, NA where there is none.
+datepath_url_month <- function(url) {
+  m <- regmatches(url, regexec(DATEPATH_RE, url, ignore.case = TRUE))
+  ymd <- vapply(m, function(x) if (length(x) == 3) paste(x[2], x[3], "1", sep = "-") else NA_character_,
+                character(1))
+  as.Date(ymd, format = "%Y-%m-%d")
 }
