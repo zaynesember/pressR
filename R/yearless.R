@@ -15,6 +15,13 @@
 # went silent for about 11 months.
 YEARLESS_SLACK <- 30
 
+# A "Month Day" label without a year.
+.yearless_regex <- paste0(
+  "(?:January|February|March|April|May|June|July|August|September|October|",
+  "November|December|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)",
+  "\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?"
+)
+
 # Latest date with the same month and day as `d` that is not after `limit`. Tries
 # nine years so "February 29" always lands on a leap year.
 latest_year_on_or_before <- function(d, limit) {

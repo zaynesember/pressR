@@ -67,6 +67,17 @@ test_that("a pinned aspx entry without a date doesn't shift the ones below it (b
   expect_false(any(grepl("DocumentID=5262", items$url)))
 })
 
+test_that("an undated entry at the top isn't given the next entry's date", {
+  entry <- function(i, d) sprintf(
+    '<article>%s<h3><a href="/news/release-%d">Release number %d</a></h3></article>', d, i, i)
+  d <- c("", sprintf('<span class="date">March %d, 2026</span>', c(9, 5, 1)))
+  items <- generic_list_items(
+    rvest::read_html(paste0("<body>", paste0(mapply(entry, 1:4, d), collapse = ""), "</body>")),
+    "https://x.house.gov/news")
+  expect_equal(items$title, paste("Release number", 2:4))
+  expect_equal(items$date, D("2026-03-09", "2026-03-05", "2026-03-01"))
+})
+
 test_that("flat markup works with the date on either side of the title", {
   entry <- function(i, before) {
     d <- sprintf("<p>March %d, 2026</p>", 20 - i)

@@ -1,7 +1,7 @@
 # Extractor for the ASP.NET "DocumentID" House template (~20% of sites).
 # Listing lives at /news/documentquery.aspx?DocumentTypeID=27. Each page lists
-# 10 releases as documentsingle.aspx?DocumentID=N links paired positionally
-# with <time> elements; pagination is &Page=N (1-based).
+# 10 releases as documentsingle.aspx?DocumentID=N links, each with its date in the
+# same block; pagination is &Page=N (1-based).
 
 aspx_extractor <- function() {
   list(
@@ -68,53 +68,24 @@ aspx_list_items <- function(doc, page_url) {
   urls <- abs_urls(href[keep], page_url)
   if (length(titles) == 0) return(empty_items())
 
-  # Primary: the date printed in each entry's own block. Pairing the page's <time>
-  # elements with its links by position would shift every entry below a pinned
-  # item that prints no date (beyer); such an item is dropped instead.
-  own <- listing_item_dates(a, urls, free_text = FALSE)
-  if (mean(!is.na(own)) >= 0.5) {
-    out <- tibble::tibble(date = own, title = titles, url = urls)
-    return(out[!is.na(out$date), , drop = FALSE])
-  }
-  dates <- as.Date(character(0))
+  # The date printed in each entry's own block, with its year or without (e.g.
+  # houlahan's "June 9"). Pairing the page's dates with its links by position
+  # would shift every entry below a pinned item that prints no date (beyer); such
+  # an item is dropped instead.
+  own <- listing_item_dates(a, urls, free_text = FALSE, yearless = TRUE)
+  inferred <- attr(own, "inferred")
 
-  # Fallback 1: year-less "Month DD" labels in <span class="date"> (e.g. houlahan).
-  inferred <- logical(0)
-  if (length(dates) == 0) {
-    sd <- trimws(rvest::html_text(rvest::html_elements(doc, "span.date, .date")))
-    sd <- sd[nzchar(sd)]
-    if (length(sd) > 0) {
-      dates <- aspx_parse_dates_vec(sd)
-      inferred <- is.na(do.call(c, lapply(sd, first_date_in_text)))[!is.na(dates)]
-      dates <- dates[!is.na(dates)]
-    }
+  # Few labels and none yearless: also read dates from the text around each title
+  # (e.g. chrissmith, "... on June 17, 2026").
+  if (mean(!is.na(own)) < 0.5 && !any(inferred)) {
+    own <- listing_item_dates(a, urls)
+    inferred <- rep(FALSE, length(own))
   }
 
-  # Fallback 2: per-item date from the markup around each title link (e.g.
-  # chrissmith, where the date is free text like "... on June 17, 2026").
-  if (length(dates) == 0) {
-    per <- listing_item_dates(a, urls)
-    out <- tibble::tibble(date = per, title = titles, url = urls)
-    return(out[!is.na(out$date), , drop = FALSE])
-  }
-
-  n <- min(length(titles), length(dates))
-  if (n == 0) return(empty_items())
-  out <- tibble::tibble(
-    date = dates[seq_len(n)],
-    title = titles[seq_len(n)],
-    url = urls[seq_len(n)]
-  )
-  if (length(inferred) > 0) out <- mark_inferred(out, inferred[seq_len(n)])
+  dated <- !is.na(own)
+  out <- tibble::tibble(date = as.Date(own[dated]), title = titles[dated], url = urls[dated])
+  if (any(inferred)) out <- mark_inferred(out, inferred[dated])
   out
-}
-
-# Parse a vector of date strings, inferring the year for any year-less label.
-aspx_parse_dates_vec <- function(x) {
-  do.call(c, lapply(x, function(s) {
-    d <- first_date_in_text(s)
-    if (is.na(d)) guid_infer_yearless(s) else d
-  }))
 }
 
 aspx_item_body <- function(doc, url) {

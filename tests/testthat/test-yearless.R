@@ -59,3 +59,61 @@ test_that("a release page's own date overrides the inferred year, within the win
   expect_equal(res$date[res$title == "Release 4"], D("2023-11-02"))
   expect_false("Release 4" %in% run("2025-01-01")$title)
 })
+
+# An ASP.NET listing printing "Month DD", with the undated entries (md = NA) a
+# pinned release leaves. `flat` drops the per-entry wrapper.
+yearless_rows <- function(ids, md, layout = "date_first") {
+  one <- function(id, md) {
+    d <- if (is.na(md)) "" else sprintf('<span class="date">%s</span>', sub(" (\\d+)$", " <span>\\1</span>", md))
+    a <- sprintf('<strong><a href="/news/documentsingle.aspx?DocumentID=%d">Release %d</a></strong>', id, id)
+    switch(layout,
+      date_first = paste0("<article><div>", d, a, "</div><p>Text about it.</p></article>"),
+      no_excerpt = paste0("<article>", d, a, "</article>"),
+      title_first = paste0("<article><div>", a, d, "</div></article>"),
+      flat = paste0(d, a, "<p>Text about it.</p>"))
+  }
+  rvest::read_html(paste0("<body><div>", paste0(mapply(one, ids, md), collapse = ""), "</div></body>"))
+}
+
+test_that("an undated entry doesn't shift the yearless dates around it", {
+  local_mocked_bindings(guid_today = function() D("2026-06-18"))
+  md <- c("March 1", "January 9", "November 2", "October 30", "February 7")
+  want <- D("2026-03-01", "2026-01-09", "2025-11-02", "2025-10-30", "2025-02-07")
+  for (layout in c("date_first", "no_excerpt", "title_first", "flat")) for (at in 0:5) {
+    items <- aspx_list_items(yearless_rows(append(5:1, 99, at), append(md, NA, at), layout),
+                             "https://x.house.gov/news/documentquery.aspx")
+    where <- paste(layout, "undated entry after", at)
+    expect_equal(items$title, paste("Release", 5:1), info = where)
+    expect_equal(items$date, want, info = where)
+    expect_equal(attr(items, "date_inferred"), rep(TRUE, 5), info = where)
+  }
+})
+
+test_that("a listing mixing full and yearless dates keeps both", {
+  local_mocked_bindings(guid_today = function() D("2026-06-18"))
+  items <- aspx_list_items(
+    yearless_rows(5:1, c("March 1", NA, "January 9", "December 30, 2025", "November 2, 2025")),
+    "https://x.house.gov/news/documentquery.aspx")
+  expect_equal(items$date, D("2026-03-01", "2026-01-09", "2025-12-30", "2025-11-02"))
+  expect_equal(attr(items, "date_inferred"), c(TRUE, TRUE, FALSE, FALSE))
+})
+
+test_that("walk_listing keeps years right with an undated entry on any page", {
+  pages <- list(c("March 1", "January 9"), c("November 2", "February 7"), c("December 12", "March 4"))
+  want <- D("2026-03-01", "2026-01-09", "2025-11-02", "2025-02-07", "2024-12-12", "2024-03-04")
+  for (pg in 1:3) for (at in 0:2) {
+    site <- function(url, timeout = 30) {
+      p <- if (grepl("Page=", url)) as.integer(sub(".*Page=", "", url)) else 1L
+      if (p > 3) return(rvest::read_html("<body></body>"))
+      ids <- 6:5 - 2L * (p - 1L)
+      md <- pages[[p]]
+      if (p == pg) { ids <- append(ids, 99, at); md <- append(md, NA, at) }
+      yearless_rows(ids, md)
+    }
+    local_mocked_bindings(get_html = site, guid_today = function() D("2026-06-18"))
+    items <- walk_listing(aspx_extractor(), "https://x.house.gov/news/documentquery.aspx",
+                          D("2010-01-01"), D("2026-06-18"), 10, "x", TRUE)
+    expect_equal(items$title, paste("Release", 6:1), info = paste("page", pg, "after", at))
+    expect_equal(items$date, want, info = paste("page", pg, "after", at))
+  }
+})

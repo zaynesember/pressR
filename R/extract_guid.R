@@ -126,12 +126,7 @@ guid_item_date <- function(link) {
 # month/day token is present.
 guid_infer_yearless <- function(text, today = guid_today()) {
   if (is.na(text) || !nzchar(text)) return(as.Date(NA))
-  months <- paste0(
-    "January|February|March|April|May|June|July|August|September|October|",
-    "November|December|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec"
-  )
-  pat <- paste0("(?:", months, ")\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?")
-  m <- regmatches(text, regexpr(pat, text, perl = TRUE, ignore.case = TRUE))
+  m <- regmatches(text, regexpr(.yearless_regex, text, perl = TRUE, ignore.case = TRUE))
   if (length(m) == 0 || !nzchar(m)) return(as.Date(NA))
 
   # Anchor in a leap year so "February 29" parses, then find its latest year.
