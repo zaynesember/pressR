@@ -18,11 +18,25 @@ archive_files <- function(dir) {
   f[order(f)]
 }
 
+# Say where each row came from. Releases this package scrapes are "scraped"; rows
+# merged in from another dataset carry that dataset's name. Archives written
+# before the column existed hold only scraped rows, so a missing label means the
+# same thing.
+label_source <- function(x) {
+  if (!"source" %in% names(x)) x$source <- rep(NA_character_, nrow(x))
+  x$source[is.na(x$source)] <- "scraped"
+  x
+}
+
 #' Append scraped releases to the on-disk archive
 #'
 #' Writes releases into a local, year-partitioned store, de-duplicating by
 #' `url` so re-running a scrape refreshes existing rows rather than duplicating
 #' them. Builds up historical coverage across runs.
+#'
+#' Every row is stored with a `source`: `"scraped"` unless `releases` already has
+#' a `source` column saying otherwise. Re-scraping a release that came from
+#' another dataset replaces its text, so its `source` becomes `"scraped"` too.
 #'
 #' @param releases A releases tibble from [scrape_member()], [scrape_pressers()],
 #'   or [scrape_house()] (must have at least `date` and `url` columns).
@@ -43,6 +57,7 @@ archive_releases <- function(releases, dir = archive_dir(), quiet = FALSE) {
   attr(releases, "failures") <- NULL  # don't carry the scrape failures table
   releases$date <- as.Date(releases$date)
   releases <- releases[!is.na(releases$date) & !is.na(releases$url) & nzchar(releases$url), , drop = FALSE]
+  releases <- label_source(releases)
   if (nrow(releases) == 0) {
     if (!quiet) cli::cli_alert_warning("No archivable releases (need non-NA date and url).")
     return(invisible(list(dir = dir, added = 0L, updated = 0L)))
@@ -58,7 +73,7 @@ archive_releases <- function(releases, dir = archive_dir(), quiet = FALSE) {
     path <- file.path(dir, sprintf("releases-%s.rds", y))
 
     if (file.exists(path)) {
-      old <- readRDS(path)
+      old <- label_source(readRDS(path))
       overlap <- sum(new$url %in% old$url)
       updated <- updated + overlap
       added <- added + (nrow(new) - overlap)
@@ -88,7 +103,8 @@ archive_releases <- function(releases, dir = archive_dir(), quiet = FALSE) {
 #' @param from,to Optional inclusive date bounds (`"YYYY-MM-DD"` or `Date`).
 #'   Only the year partitions covering the range are loaded.
 #' @return A [tibble][tibble::tibble] of releases (newest first), or a zero-row
-#'   tibble if the archive is empty.
+#'   tibble if the archive is empty. `source` says where each row came from
+#'   (see [archive_releases()]).
 #' @seealso [archive_releases()], [download_archive()].
 #' @export
 read_archive <- function(dir = archive_dir(), from = NULL, to = NULL) {
@@ -113,7 +129,7 @@ read_archive <- function(dir = archive_dir(), from = NULL, to = NULL) {
   if (nrow(out) == 0) return(tibble::as_tibble(out))
   if (!is.null(from)) out <- out[out$date >= from, , drop = FALSE]
   if (!is.null(to)) out <- out[out$date <= to, , drop = FALSE]
-  out <- out[order(out$date, decreasing = TRUE), , drop = FALSE]
+  out <- label_source(out[order(out$date, decreasing = TRUE), , drop = FALSE])
   tibble::as_tibble(out)
 }
 

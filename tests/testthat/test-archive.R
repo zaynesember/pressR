@@ -74,3 +74,33 @@ test_that("archive_releases validates input", {
   expect_error(archive_releases(list(a = 1)), "data frame")
   expect_error(archive_releases(tibble::tibble(x = 1)), "date")
 })
+
+test_that("archived releases are labelled as scraped", {
+  dir <- withr::local_tempdir()
+  archive_releases(make_releases("2026-03-01", "u/a"), dir = dir, quiet = TRUE)
+  archive_releases(make_releases("2026-03-02", "u/b"), dir = dir, quiet = TRUE)
+  expect_equal(readRDS(file.path(dir, "releases-2026.rds"))$source, c("scraped", "scraped"))
+})
+
+test_that("a scrape leaves other datasets' labels alone, except on rows it replaces", {
+  dir <- withr::local_tempdir()
+  other <- make_releases(c("2026-03-01", "2026-03-02"), c("u/a", "u/b"))
+  other$source <- "congress-press"
+  archive_releases(other, dir = dir, quiet = TRUE)
+  archive_releases(make_releases(c("2026-03-02", "2026-03-03"), c("u/b", "u/c")), dir = dir, quiet = TRUE)
+  back <- read_archive(dir)
+  expect_equal(
+    back$source[match(c("u/a", "u/b", "u/c"), back$url)],
+    c("congress-press", "scraped", "scraped")
+  )
+})
+
+test_that("archives written before the label existed gain it", {
+  dir <- withr::local_tempdir()
+  saveRDS(make_releases("2025-03-01", "u/a"), file.path(dir, "releases-2025.rds"))
+  saveRDS(make_releases("2026-03-01", "u/b"), file.path(dir, "releases-2026.rds"))
+  expect_equal(read_archive(dir)$source, c("scraped", "scraped"))
+  archive_releases(make_releases("2026-03-02", "u/c"), dir = dir, quiet = TRUE)
+  expect_equal(readRDS(file.path(dir, "releases-2026.rds"))$source, c("scraped", "scraped"))
+  expect_equal(read_archive(dir)$source, rep("scraped", 3))
+})
