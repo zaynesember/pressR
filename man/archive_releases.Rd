@@ -23,6 +23,11 @@ Writes releases into a local, year-partitioned store, de-duplicating by
 \code{url} so re-running a scrape refreshes existing rows rather than duplicating
 them. Builds up historical coverage across runs.
 }
+\details{
+Every row is stored with a \code{source}: \code{"scraped"} unless \code{releases} already has
+a \code{source} column saying otherwise. Re-scraping a release that came from
+another dataset replaces its text, so its \code{source} becomes \code{"scraped"} too.
+}
 \seealso{
 \code{\link[=read_archive]{read_archive()}}, \code{\link[=publish_archive]{publish_archive()}}.
 }

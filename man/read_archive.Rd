@@ -14,7 +14,8 @@ Only the year partitions covering the range are loaded.}
 }
 \value{
 A \link[tibble:tibble]{tibble} of releases (newest first), or a zero-row
-tibble if the archive is empty.
+tibble if the archive is empty. \code{source} says where each row came from
+(see \code{\link[=archive_releases]{archive_releases()}}).
 }
 \description{
 Read releases back from the on-disk archive
